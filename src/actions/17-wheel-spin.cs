@@ -230,15 +230,16 @@ public class CPHInline
             winner=choices[winningIndex], actorId=actorId
         };
         // Validate audit storage BEFORE a draw result is committed.
-        try { ReadAudit(); }
+        try { ReadAudit(AuditKey()); }
         catch(Exception ex) { CPH.LogError("Spin refused; audit unreadable: " + ex.Message); return false; }
 
         CPH.SetGlobalVar(resultKey, JsonConvert.SerializeObject(saved), true);
+        // The saved result is authoritative. If only the audit write fails, still show and announce
+        // the draw: hiding a committed result from viewers is worse than a missing audit line.
         try { AppendAudit("DRAW", actorId, month, saved.spinId, saved.winner.game); }
         catch(Exception ex) {
             CPH.LogError("DRAW SAVED but audit failed: " + ex.Message +
-                ". Do NOT reset/re-spin. Inspect " + resultKey);
-            return false;
+                ". Do NOT reset/re-spin. Add the missing DRAW line by hand from " + resultKey);
         }
         Publish(saved, now);
         CPH.SendMessage($"🎡 Spinning the {month} game wheel! {choices.Count} entries.");
@@ -259,19 +260,26 @@ public class CPHInline
         CPH.SetGlobalVar("ci_wheel_spin_overlay_json", JsonConvert.SerializeObject(overlay), true);
     }
 
-    private JArray ReadAudit()
+    // One audit array per Eastern calendar year keeps each stored value small. The original
+    // single ci_wheel_spin_audit_json key is left untouched as read-only history.
+    private static string AuditKey()
     {
-        string raw = CPH.GetGlobalVar<string>("ci_wheel_spin_audit_json", true);
+        return "ci_wheel_spin_audit_json_" + EasternTime(DateTimeOffset.UtcNow).ToString("yyyy");
+    }
+    private JArray ReadAudit(string key)
+    {
+        string raw = CPH.GetGlobalVar<string>(key, true);
         return String.IsNullOrWhiteSpace(raw) ? new JArray() : JArray.Parse(raw);
     }
     private void AppendAudit(string operation, string actorId, string month, string spinId, string game)
     {
-        var audit = ReadAudit();
+        string key = AuditKey();
+        var audit = ReadAudit(key);
         audit.Add(JObject.FromObject(new {
             id=Guid.NewGuid().ToString("N"), atUtc=DateTimeOffset.UtcNow.ToString("o"),
             operation, actorId, month, spinId, game
         }));
-        CPH.SetGlobalVar("ci_wheel_spin_audit_json", audit.ToString(Formatting.None), true);
+        CPH.SetGlobalVar(key, audit.ToString(Formatting.None), true);
     }
 
     private static int DrawIndex(int count)

@@ -114,7 +114,17 @@ public class CPHInline
             month = DateTimeOffset.UtcNow.ToString("yyyy_MM")
         });
         // No attendance writes occur before this durable journal.
-        CPH.SetGlobalVar("ci_checkin_pending_json", transaction.ToString(Formatting.None), true);
+        string journal = transaction.ToString(Formatting.None);
+        CPH.SetGlobalVar("ci_checkin_pending_json", journal, true);
+        // Best-effort guard for a misconfigured queue: the journal is a single shared slot, so if
+        // another run replaced it we are not being serialized. Stop before touching any counters and
+        // leave this redemption pending; it will be retried and recognized by its receipt.
+        if (CPH.GetGlobalVar<string>("ci_checkin_pending_json", true) != journal)
+        {
+            CPH.LogError("CONCURRENT CHECK-IN DETECTED: another action replaced the pending journal. " +
+                "Assign every CI action to the Community Checkins BLOCKING queue. Redemption " + redemptionId + " left pending.");
+            return false;
+        }
         CompleteCheckin(transaction);
 
         CPH.SendMessage($"🌿 @{userName} checked in! {total} total check-ins, a {streak}-stream streak, and {count} people checked in this stream.");
@@ -200,7 +210,7 @@ public class CPHInline
         receipts[redemptionId] = userId;
         CPH.SetGlobalVar(receiptKey, receipts.ToString(Formatting.None), true);
         CPH.UnsetGlobalVar("ci_checkin_pending_json", true);
-        Publish(streamId, count, (string)transaction["userName"], unlocked, total, streak);
+        Publish(streamId, count, userId, (string)transaction["userName"], unlocked, total, streak);
         Fulfill(rewardId, redemptionId);
     }
 
@@ -247,26 +257,83 @@ public class CPHInline
         return canceled;
     }
 
-    private void Publish(int streamId, int count, string latest, string milestone, int total, int streak)
-    {
-        var totals = CPH.GetTwitchUsersVar<int>("ci_total", true);
-        var streaks = CPH.GetTwitchUsersVar<int>("ci_streak", true);
-        var last = CPH.GetTwitchUsersVar<int>("ci_last_stream", true)
-                      .ToDictionary(x => x.UserId, x => x.Value);
+    // Rebuilding the leaderboard loads every viewer's variables. A normal check-in only
+    // folds the new result into the saved top-5 lists. A full rebuild still happens at
+    // stream start, after admin edits, every FullRebuildEvery check-ins (which also heals
+    // drift from imports or reconciliation) and whenever the saved lists can't be trusted.
+    private const int FullRebuildEvery = 25;
 
-        var topTotals = totals.OrderByDescending(x => x.Value)
-                              .ThenBy(x => x.UserName)
-                              .Take(5)
-                              .Select(x => new { name = x.UserName, value = x.Value }).ToList();
-        var topStreaks = streaks.Where(x => last.ContainsKey(x.UserId) && last[x.UserId] >= streamId - 1)
-                                .OrderByDescending(x => x.Value)
-                                .ThenBy(x => x.UserName)
-                                .Take(5)
-                                .Select(x => new { name = x.UserName, value = x.Value }).ToList();
+    private void Publish(int streamId, int count, string userId, string latest, string milestone, int total, int streak)
+    {
+        List<Rank> topTotals = null, topStreaks = null;
+        if (count % FullRebuildEvery != 0) TryLoadSavedRanks(streamId, out topTotals, out topStreaks);
+        if (topTotals == null || topStreaks == null)
+            BuildLeaderboard(streamId, out topTotals, out topStreaks);
+        else
+        {
+            topTotals = Fold(topTotals, userId, latest, total);
+            topStreaks = Fold(topStreaks, userId, latest, streak);
+        }
         var state = new { streamId, count, latest, milestone, total, streak,
                           eventId = Guid.NewGuid().ToString("N"),
                           lastCheckinAtMs = CPH.GetGlobalVar<long>("ci_last_checkin_at_ms", true),
                           topTotals, topStreaks };
         CPH.SetGlobalVar("ci_overlay_json", JsonConvert.SerializeObject(state), true);
     }
+
+    private bool TryLoadSavedRanks(int streamId, out List<Rank> topTotals, out List<Rank> topStreaks)
+    {
+        topTotals = null; topStreaks = null;
+        try
+        {
+            string raw = CPH.GetGlobalVar<string>("ci_overlay_json", true);
+            if (String.IsNullOrWhiteSpace(raw)) return false;
+            var saved = JObject.Parse(raw);
+            if ((int?)saved["streamId"] != streamId || saved["topTotals"] == null || saved["topStreaks"] == null)
+                return false;
+            var totals = saved["topTotals"].ToObject<List<Rank>>();
+            var streaks = saved["topStreaks"].ToObject<List<Rank>>();
+            // Snapshots from older versions have no viewer ids, so they cannot be updated safely.
+            if (totals == null || streaks == null ||
+                totals.Any(r => String.IsNullOrWhiteSpace(r.id)) ||
+                streaks.Any(r => String.IsNullOrWhiteSpace(r.id))) return false;
+            topTotals = totals; topStreaks = streaks;
+            return true;
+        }
+        catch (Exception) { return false; }
+    }
+
+    private static List<Rank> Fold(List<Rank> ranks, string userId, string userName, int value)
+    {
+        var rows = ranks.Where(r => r.id != userId).ToList();
+        rows.Add(new Rank { id = userId, name = userName, value = value });
+        return rows.OrderByDescending(r => r.value).ThenBy(r => r.name).Take(5).ToList();
+    }
+
+    // BEGIN SHARED: leaderboard
+    // Generated by tools/sync-config.py from src/shared/leaderboard.cs.txt. Edit that file, not this block.
+    private class Rank
+    {
+        public string id { get; set; }
+        public string name { get; set; }
+        public int value { get; set; }
+    }
+
+    // Full rebuild: loads every viewer's variables, so cost grows with the community.
+    // Used at stream start and after admin edits; check-ins fold into the saved lists instead.
+    private void BuildLeaderboard(int streamId, out List<Rank> topTotals, out List<Rank> topStreaks)
+    {
+        var totals = CPH.GetTwitchUsersVar<int>("ci_total", true);
+        var streaks = CPH.GetTwitchUsersVar<int>("ci_streak", true);
+        var last = CPH.GetTwitchUsersVar<int>("ci_last_stream", true)
+                      .ToDictionary(x => x.UserId, x => x.Value);
+        topTotals = totals.Where(x => x.Value > 0)
+            .OrderByDescending(x => x.Value).ThenBy(x => x.UserName).Take(5)
+            .Select(x => new Rank { id = x.UserId, name = x.UserName, value = x.Value }).ToList();
+        topStreaks = streaks.Where(x => x.Value > 0 && last.ContainsKey(x.UserId) &&
+                                        last[x.UserId] > 0 && last[x.UserId] >= streamId - 1)
+            .OrderByDescending(x => x.Value).ThenBy(x => x.UserName).Take(5)
+            .Select(x => new Rank { id = x.UserId, name = x.UserName, value = x.Value }).ToList();
+    }
+    // END SHARED: leaderboard
 }

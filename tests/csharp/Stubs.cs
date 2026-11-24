@@ -39,16 +39,20 @@ public static class CPH {
     public static List<CommandData> Commands = new List<CommandData>();
     public static int FailAfterWrite = -1, Writes = 0;
     public static bool FulfillmentSucceeds = true;
+    public static Action<string> AfterGlobalWrite;
     public static void Reset() {
         Globals.Clear(); Users.Clear(); Args.Clear(); Fulfilled.Clear(); Canceled.Clear(); Messages.Clear();
         Commands.Clear();
-        FailAfterWrite = -1; Writes = 0; FulfillmentSucceeds = true;
+        FailAfterWrite = -1; Writes = 0; FulfillmentSucceeds = true; AfterGlobalWrite = null;
     }
     private static void BeforeWrite() {
         if (Writes++ == FailAfterWrite) throw new InvalidOperationException("Injected write failure");
     }
     public static T GetGlobalVar<T>(string key, bool persisted=true) { return Globals.ContainsKey(key) ? (T)Globals[key] : default(T); }
-    public static void SetGlobalVar(string key, object value, bool persisted=true) { BeforeWrite(); Globals[key] = value; }
+    public static void SetGlobalVar(string key, object value, bool persisted=true) {
+        BeforeWrite(); Globals[key] = value;
+        if (AfterGlobalWrite != null) AfterGlobalWrite(key);
+    }
     public static void UnsetGlobalVar(string key, bool persisted=true) { BeforeWrite(); Globals.Remove(key); }
     public static List<GlobalVariableValue> GetGlobalVarValues(bool persisted=true) {
         return Globals.Select(x => new GlobalVariableValue {VariableName=x.Key, Value=x.Value}).ToList();

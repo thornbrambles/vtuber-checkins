@@ -102,7 +102,7 @@ The source files implement the behavior, but they **do not provision the UI comm
 - Shared stream state: `ci_stream_id`, `ci_stream_count`, etc. (persisted globals)
 - Each Twitch user: `ci_total`, `ci_streak`, `ci_last_stream`, `ci_badge`, `ci_wheel_earned`, `ci_wheel_claimed` (persisted user variables)
 - Monthly entries: `ci_wheel_month_YYYY_MM` (persisted JSON array per month)
-- Wheel draw result: `ci_wheel_spin_result_YYYY_MM`, animated state: `ci_wheel_spin_overlay_json`, audit: `ci_wheel_spin_audit_json`
+- Wheel draw result: `ci_wheel_spin_result_YYYY_MM`, animated state: `ci_wheel_spin_overlay_json`, audit: `ci_wheel_spin_audit_json_YYYY`
 - Legacy wheel archive: `ci_wheel_entries_json` (read-only after migration)
 
 Each viewer can use at most **3 game picks per Eastern Time calendar month**. Unused earned credits carry over, and the monthly allowance resets with the new month. Removing or rejecting a submitted game does **not** reopen that month's slot or refund its credit. New submissions start **pending** and require moderator approval before appearing in `!wheel list` or the spin-ready archive. Rejected submissions remain replaceable at no extra cost within their original month. Duplicate titles in the same month are rejected (case-insensitive, collapsing whitespace). `!wheel` displays credits saved and monthly picks remaining.
