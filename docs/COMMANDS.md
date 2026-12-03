@@ -59,12 +59,12 @@ All the admin edits are logged. Manually increasing totals can unlock additional
 
 ## Spinning the monthly game wheel
 
-`!spinwheel` (Starts With; Moderator/broadcaster only) loads the **previous** Eastern calendar month and starts a saved, randomized, one-winner animation in the separate OBS game-wheel Browser Source. It will **refuse** to draw if any game still needs approval. Each approved submission counts once. The result is permanently recorded until an explicit broadcaster-only reset; repeated spin requests do not pick a second winner.
+`!spinwheel` (Starts With; Moderator/broadcaster only) loads the **previous** Eastern calendar month (or the **current** month on its last day) and starts a saved, randomized, one-winner animation in the separate OBS game-wheel Browser Source. It will **refuse** to draw if any game still needs approval. Each approved submission counts once. The result is permanently recorded until an explicit broadcaster-only reset; repeated spin requests do not pick a second winner.
 
 | Command | Effect |
 | --- | --- |
 | `!spinwheel` | Spin the previous month’s approved game submissions |
-| `!spinwheel 2026-10` | Spin the specified **past** month |
+| `!spinwheel 2026-10` | Spin the specified past month (the current month only on its last day) |
 | `!spinwheel replay 2026-10` | Replay the existing winner without a new selection or chat announcement |
 | `!spinwheel show` | Show last month's saved result again (same as `replay` for last month); `!spinwheel show 2026-10` for another month |
 | `!spinwheel hide` | Hide the wheel immediately, without altering the draw |

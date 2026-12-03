@@ -355,6 +355,21 @@ public static class RuntimeTests
         Console.WriteLine("PASS spin audit rolls into a per-year key and leaves the legacy key alone");
     }
 
+    private static void SpinMonthRules()
+    {
+        var valid = typeof(Action17).GetMethod("ValidSpinMonth", BindingFlags.NonPublic | BindingFlags.Static);
+        var lastDay = typeof(Action17).GetMethod("IsLastDayOfMonth", BindingFlags.NonPublic | BindingFlags.Static);
+        Func<string, string, bool, bool> ok = (m, cur, last) => (bool)valid.Invoke(null, new object[] {m, cur, last});
+        Assert(ok("2026-10", "2026-11", false) && ok("2026-10", "2026-11", true), "past month must always be drawable");
+        Assert(!ok("2026-11", "2026-11", false), "current month drawable before its last day");
+        Assert(ok("2026-11", "2026-11", true), "current month not drawable on its last day");
+        Assert(!ok("2026-12", "2026-11", true) && !ok("bad", "2026-11", true), "future or malformed month accepted");
+        Func<int, int, int, bool> last = (y, mo, d) => (bool)lastDay.Invoke(null, new object[] {new DateTimeOffset(y, mo, d, 19, 0, 0, TimeSpan.FromHours(-5))});
+        Assert(last(2026, 11, 30) && last(2026, 12, 31) && last(2028, 2, 29), "last day not recognized");
+        Assert(!last(2026, 11, 29) && !last(2028, 2, 28) && !last(2026, 12, 1), "ordinary day treated as last day");
+        Console.WriteLine("PASS the wheel can draw the current month only on its last day");
+    }
+
     private static void ViewerHelp() {
         Setup(); CPH.Globals.Clear(); CPH.Args.Clear();
         CPH.Commands.Add(new CommandData {Enabled = true, Commands = new List<string> {"!CHECKINS", "!wheel", "!wheeladmin", "!unrelated"}});
@@ -374,7 +389,7 @@ public static class RuntimeTests
         StreamAndRejectionRegression(); WheelJournalRegression();
         OffStreamAdministration(); PendingTitleReservation(); ReplayPreservesAnnouncement();
         ViewerHelp(); ConcurrentJournalReplacementIsDetected(); IncrementalLeaderboardMatchesFullRebuild();
-        SpinStillPublishesWhenAuditWriteFails(); SpinAuditUsesYearlyKey();
+        SpinStillPublishesWhenAuditWriteFails(); SpinAuditUsesYearlyKey(); SpinMonthRules();
         return 0;
     }
 }

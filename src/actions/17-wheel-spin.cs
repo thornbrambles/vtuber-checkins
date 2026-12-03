@@ -62,7 +62,11 @@ public class CPHInline
         string[] args = (raw ?? "").Trim().Split(new[]{' '}, StringSplitOptions.RemoveEmptyEntries);
         DateTimeOffset now = DateTimeOffset.UtcNow;
         string currentMonth = EasternTime(now).ToString("yyyy-MM");
-        string defaultMonth = EasternTime(now).AddMonths(-1).ToString("yyyy-MM");
+        // The draw runs on the LAST day of the month (Eastern), so that day may spin the current
+        // month. On any other day only finished months can be drawn. !addgame closes for a month
+        // once its wheel has been drawn.
+        bool lastDay = IsLastDayOfMonth(EasternTime(now));
+        string defaultMonth = lastDay ? currentMonth : EasternTime(now).AddMonths(-1).ToString("yyyy-MM");
 
         if (args.Length > 0 && args[0].Equals("hide", StringComparison.OrdinalIgnoreCase))
         {
@@ -98,7 +102,7 @@ public class CPHInline
         if (args.Length > 0 && args[0].Equals("reset", StringComparison.OrdinalIgnoreCase))
         {
             // Irreversible operation requires an EXACT confirmation and broadcaster identity.
-            if (!isBroadcaster || args.Length != 3 || !ValidPastMonth(args[1], currentMonth) ||
+            if (!isBroadcaster || args.Length != 3 || !ValidSpinMonth(args[1], currentMonth, lastDay) ||
                 args[2] != "RESET-" + args[1])
             {
                 CPH.SendMessage("Only the broadcaster can reset a spin. Use !spinwheel reset YYYY-MM RESET-YYYY-MM");
@@ -138,7 +142,7 @@ public class CPHInline
         // "show" is replay that defaults to last month.
         string month = replay ? (args.Length == 2 ? args[1] : show && args.Length == 1 ? defaultMonth : "") :
             (args.Length == 0 ? defaultMonth : args.Length == 1 ? args[0] : "");
-        if (!ValidPastMonth(month, currentMonth)) { Usage(); return true; }
+        if (!ValidSpinMonth(month, currentMonth, lastDay)) { Usage(); return true; }
 
         string resultKey = ResultKey(month);
         string existingResult = CPH.GetGlobalVar<string>(resultKey, true);
@@ -299,11 +303,15 @@ public class CPHInline
     }
 
     private static string ResultKey(string month) { return "ci_wheel_spin_result_" + month.Replace('-', '_'); }
-    private static bool ValidPastMonth(string month, string current)
+    private static bool ValidSpinMonth(string month, string current, bool lastDay)
     {
-        return !String.IsNullOrWhiteSpace(month) &&
-            Regex.IsMatch(month, @"^\d{4}-(0[1-9]|1[0-2])$") &&
-            String.CompareOrdinal(month, current) < 0;
+        if (String.IsNullOrWhiteSpace(month) || !Regex.IsMatch(month, @"^\d{4}-(0[1-9]|1[0-2])$")) return false;
+        int order = String.CompareOrdinal(month, current);
+        return order < 0 || (order == 0 && lastDay);
+    }
+    private static bool IsLastDayOfMonth(DateTimeOffset easternNow)
+    {
+        return easternNow.AddDays(1).Month != easternNow.Month;
     }
     private static DateTimeOffset EasternTime(DateTimeOffset utc)
     {
@@ -312,6 +320,6 @@ public class CPHInline
     }
     private void Usage()
     {
-        CPH.SendMessage("Use !spinwheel [past YYYY-MM], !spinwheel show [YYYY-MM], !spinwheel hide, !spinwheel test. Broadcaster reset: !spinwheel reset YYYY-MM RESET-YYYY-MM");
+        CPH.SendMessage("Use !spinwheel [YYYY-MM] (the current month only on its last day), !spinwheel show [YYYY-MM], !spinwheel hide, !spinwheel test. Broadcaster reset: !spinwheel reset YYYY-MM RESET-YYYY-MM");
     }
 }
