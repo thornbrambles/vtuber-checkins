@@ -59,12 +59,12 @@ All the admin edits are logged. Manually increasing totals can unlock additional
 
 ## Spinning the monthly game wheel
 
-`!spinwheel` (Starts With; Moderator/broadcaster only) loads the **previous** Eastern calendar month and starts a saved, randomized, one-winner animation in the separate OBS game-wheel Browser Source. It will **refuse** to draw if any game still needs approval. Each approved submission counts once. The result is permanently recorded until an explicit broadcaster-only reset; repeated spin requests do not pick a second winner.
+`!spinwheel` (Starts With; Moderator/broadcaster only) loads the **previous** Eastern calendar month (or the **current** month on its last day) and starts a saved, randomized, one-winner animation in the separate OBS game-wheel Browser Source. It will **refuse** to draw if any game still needs approval. Each approved submission counts once. The result is permanently recorded until an explicit broadcaster-only reset; repeated spin requests do not pick a second winner.
 
 | Command | Effect |
 | --- | --- |
 | `!spinwheel` | Spin the previous month’s approved game submissions |
-| `!spinwheel 2026-10` | Spin the specified **past** month |
+| `!spinwheel 2026-10` | Spin the specified past month (the current month only on its last day) |
 | `!spinwheel replay 2026-10` | Replay the existing winner without a new selection or chat announcement |
 | `!spinwheel show` | Show last month's saved result again (same as `replay` for last month); `!spinwheel show 2026-10` for another month |
 | `!spinwheel hide` | Hide the wheel immediately, without altering the draw |
@@ -102,7 +102,7 @@ The source files implement the behavior, but they **do not provision the UI comm
 - Shared stream state: `ci_stream_id`, `ci_stream_count`, etc. (persisted globals)
 - Each Twitch user: `ci_total`, `ci_streak`, `ci_last_stream`, `ci_badge`, `ci_wheel_earned`, `ci_wheel_claimed` (persisted user variables)
 - Monthly entries: `ci_wheel_month_YYYY_MM` (persisted JSON array per month)
-- Wheel draw result: `ci_wheel_spin_result_YYYY_MM`, animated state: `ci_wheel_spin_overlay_json`, audit: `ci_wheel_spin_audit_json`
+- Wheel draw result: `ci_wheel_spin_result_YYYY_MM`, animated state: `ci_wheel_spin_overlay_json`, audit: `ci_wheel_spin_audit_json_YYYY`
 - Legacy wheel archive: `ci_wheel_entries_json` (read-only after migration)
 
 Each viewer can use at most **3 game picks per Eastern Time calendar month**. Unused earned credits carry over, and the monthly allowance resets with the new month. Removing or rejecting a submitted game does **not** reopen that month's slot or refund its credit. New submissions start **pending** and require moderator approval before appearing in `!wheel list` or the spin-ready archive. Rejected submissions remain replaceable at no extra cost within their original month. Duplicate titles in the same month are rejected (case-insensitive, collapsing whitespace). `!wheel` displays credits saved and monthly picks remaining.

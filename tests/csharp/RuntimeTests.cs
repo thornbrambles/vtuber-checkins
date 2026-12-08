@@ -290,6 +290,86 @@ public static class RuntimeTests
         Console.WriteLine("PASS replay and hide preserve the scheduled winner announcement");
     }
 
+    private static void ConcurrentJournalReplacementIsDetected()
+    {
+        Setup();
+        // Simulate a second, non-serialized run overwriting the single pending-journal slot.
+        CPH.AfterGlobalWrite = key => {
+            if (key == "ci_checkin_pending_json") CPH.Globals[key] = "{\"redemptionId\":\"someone-else\"}";
+        };
+        Assert(!new Action02().Execute(), "check-in continued after its journal was replaced");
+        Assert(CPH.GetTwitchUserVarById<int>("123", "ci_total") == 9, "check-in counted despite concurrent journal");
+        Assert(!CPH.Fulfilled.Contains("R1") && !CPH.Canceled.Contains("R1"), "redemption was resolved despite concurrent journal");
+        Console.WriteLine("PASS concurrent journal replacement is detected and leaves the redemption pending");
+    }
+
+    private static void IncrementalLeaderboardMatchesFullRebuild()
+    {
+        Setup();
+        CPH.Users["a"] = new Dictionary<string, object> {{"ci_total", 40}, {"ci_streak", 5}, {"ci_last_stream", 6}};
+        CPH.Users["b"] = new Dictionary<string, object> {{"ci_total", 12}, {"ci_streak", 2}, {"ci_last_stream", 6}};
+        CPH.Users["c"] = new Dictionary<string, object> {{"ci_total", 2}, {"ci_streak", 9}, {"ci_last_stream", 3}};
+        Assert(new Action02().Execute(), "first check-in failed");           // no saved snapshot: full rebuild
+        CPH.Args["userId"] = "b"; CPH.Args["userName"] = "b"; CPH.Args["redemptionId"] = "R9";
+        Assert(new Action02().Execute(), "second check-in failed");          // folds into the saved snapshot
+        var overlay = JObject.Parse(CPH.GetGlobalVar<string>("ci_overlay_json"));
+        var totals = overlay["topTotals"].Select(x => (string)x["name"] + ":" + (int)x["value"]).ToArray();
+        var streaks = overlay["topStreaks"].Select(x => (string)x["name"] + ":" + (int)x["value"]).ToArray();
+        Assert(String.Join(",", totals) == "a:40,b:13,123:10,c:2", "incremental totals differ: " + String.Join(",", totals));
+        // c's streak is stale (last stream 3), so it must not appear on the streak board.
+        Assert(String.Join(",", streaks) == "a:5,b:3,123:2", "incremental streaks differ: " + String.Join(",", streaks));
+        // A snapshot from an older version has no ids and must trigger a safe full rebuild.
+        CPH.Globals["ci_overlay_json"] = "{\"streamId\":7,\"topTotals\":[{\"name\":\"stale\",\"value\":99}],\"topStreaks\":[]}";
+        CPH.Args["userId"] = "a"; CPH.Args["userName"] = "a"; CPH.Args["redemptionId"] = "R10";
+        Assert(new Action02().Execute(), "third check-in failed");
+        overlay = JObject.Parse(CPH.GetGlobalVar<string>("ci_overlay_json"));
+        Assert(!overlay["topTotals"].Any(x => (string)x["name"] == "stale"), "kept an untrusted saved snapshot");
+        Console.WriteLine("PASS incremental leaderboard matches a full rebuild and rejects stale snapshots");
+    }
+
+    private static void SpinStillPublishesWhenAuditWriteFails()
+    {
+        Setup();
+        string month = DateTimeOffset.UtcNow.AddMonths(-2).ToString("yyyy-MM");
+        string suffix = month.Replace('-', '_');
+        CPH.Globals["ci_wheel_month_" + suffix] = "[{\"id\":\"entry-1\",\"userId\":\"123\",\"game\":\"Winning Game\",\"status\":\"approved\"}]";
+        CPH.Args["userId"] = "mod"; CPH.Args["rawInput"] = month;
+        CPH.Writes = 0; CPH.FailAfterWrite = 1;      // write 0 saves the result, write 1 is the audit append
+        Assert(new Action17().Execute(), "spin failed after the result was committed");
+        Assert(CPH.Globals.ContainsKey("ci_wheel_spin_result_" + suffix), "result was not saved");
+        Assert(CPH.Globals.ContainsKey("ci_wheel_spin_overlay_json"), "committed draw was never shown on stream");
+        Assert(CPH.Messages.Any(m => m.Contains("Spinning")), "committed draw was never announced");
+        Console.WriteLine("PASS a failed audit write does not hide a committed draw");
+    }
+
+    private static void SpinAuditUsesYearlyKey()
+    {
+        Setup();
+        string month = DateTimeOffset.UtcNow.AddMonths(-2).ToString("yyyy-MM");
+        CPH.Globals["ci_wheel_month_" + month.Replace('-', '_')] = "[{\"id\":\"entry-1\",\"userId\":\"123\",\"game\":\"Winning Game\",\"status\":\"approved\"}]";
+        CPH.Globals["ci_wheel_spin_audit_json"] = "[{\"id\":\"legacy\"}]";
+        CPH.Args["userId"] = "mod"; CPH.Args["rawInput"] = month;
+        Assert(new Action17().Execute(), "spin failed");
+        Assert(CPH.GetGlobalVar<string>("ci_wheel_spin_audit_json") == "[{\"id\":\"legacy\"}]", "legacy audit key was modified");
+        Assert(CPH.Globals.Keys.Any(k => k.StartsWith("ci_wheel_spin_audit_json_")), "yearly audit key was not written");
+        Console.WriteLine("PASS spin audit rolls into a per-year key and leaves the legacy key alone");
+    }
+
+    private static void SpinMonthRules()
+    {
+        var valid = typeof(Action17).GetMethod("ValidSpinMonth", BindingFlags.NonPublic | BindingFlags.Static);
+        var lastDay = typeof(Action17).GetMethod("IsLastDayOfMonth", BindingFlags.NonPublic | BindingFlags.Static);
+        Func<string, string, bool, bool> ok = (m, cur, last) => (bool)valid.Invoke(null, new object[] {m, cur, last});
+        Assert(ok("2026-10", "2026-11", false) && ok("2026-10", "2026-11", true), "past month must always be drawable");
+        Assert(!ok("2026-11", "2026-11", false), "current month drawable before its last day");
+        Assert(ok("2026-11", "2026-11", true), "current month not drawable on its last day");
+        Assert(!ok("2026-12", "2026-11", true) && !ok("bad", "2026-11", true), "future or malformed month accepted");
+        Func<int, int, int, bool> last = (y, mo, d) => (bool)lastDay.Invoke(null, new object[] {new DateTimeOffset(y, mo, d, 19, 0, 0, TimeSpan.FromHours(-5))});
+        Assert(last(2026, 11, 30) && last(2026, 12, 31) && last(2028, 2, 29), "last day not recognized");
+        Assert(!last(2026, 11, 29) && !last(2028, 2, 28) && !last(2026, 12, 1), "ordinary day treated as last day");
+        Console.WriteLine("PASS the wheel can draw the current month only on its last day");
+    }
+
     private static void ViewerHelp() {
         Setup(); CPH.Globals.Clear(); CPH.Args.Clear();
         CPH.Commands.Add(new CommandData {Enabled = true, Commands = new List<string> {"!CHECKINS", "!wheel", "!wheeladmin", "!unrelated"}});
@@ -308,7 +388,8 @@ public static class RuntimeTests
         CheckinRetries(); InterruptedCheckins(); ModerationDuplicates(); AdminAdd(); OverlayTests(); FrameworkDraw();
         StreamAndRejectionRegression(); WheelJournalRegression();
         OffStreamAdministration(); PendingTitleReservation(); ReplayPreservesAnnouncement();
-        ViewerHelp();
+        ViewerHelp(); ConcurrentJournalReplacementIsDetected(); IncrementalLeaderboardMatchesFullRebuild();
+        SpinStillPublishesWhenAuditWriteFails(); SpinAuditUsesYearlyKey(); SpinMonthRules();
         return 0;
     }
 }

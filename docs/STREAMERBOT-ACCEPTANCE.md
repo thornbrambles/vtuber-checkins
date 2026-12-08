@@ -45,6 +45,9 @@ and never run destructive tests on the actual viewer records.
 | Reset authorization | Non-broadcaster and broadcaster try !spinwheel reset YYYY-MM RESET-YYYY-MM | only broadcaster with exact confirmation can reset, with history retained |
 | Moderator auth | Non-mod sends !wheeladmin and !checkindiag | action refuses; moderator/broadcaster succeeds |
 | OBS unchanged | Check in after a test redemption | existing leaderboard/60-second behavior unchanged |
+| Queue is really blocking | Have two test accounts redeem the check-in reward at the same moment | both check-ins count exactly once and the log never shows `CONCURRENT CHECK-IN DETECTED`; if it does, move every CI action into the Community Checkins Blocking queue |
+| Leaderboard stays correct | Check in with three test accounts, then run `!checkinadmin set` on one | the OBS top-5 lists match the viewers' real totals and streaks after each step |
+| Spin survives an audit failure | Review the log after a test spin | `DRAW` appears in `ci_wheel_spin_audit_json_YYYY`; if an audit error is logged the draw still shows and is announced |
 | Backup & restore | Export, validate checksum; dry-run import on disposable instance; explicitly restore | exact selected viewer and wheel status restored |
 
 ## Additional time and date checks

@@ -4,6 +4,12 @@ This system uses **Streamer.bot persisted variables as production state**.
 No separate database or daemon is installed. The standalone Python tools do
 not have access to the Streamer.bot process; they operate on exported JSON files.
 
+## Capacity and queue notes
+
+- Keep every CI action in the **Blocking** `Community Checkins` queue. The check-in journal is one shared slot; 02 verifies it after writing and refuses to continue (leaving the redemption pending) if another run replaced it. This is a best-effort tripwire, not a lock.
+- Per-check-in cost no longer grows with the number of viewers: only stream start, admin edits and every 25th check-in reload all viewer variables. Receipt lookup still reads every persisted global, which stays cheap because only a few month keys exist.
+- The leaderboard code is pasted into actions 01, 02 and 05 because Streamer.bot actions cannot share code. Edit `src/shared/leaderboard.cs.txt` and run `python tools/sync-config.py`; CI fails if the copies drift.
+
 ## Production storage map (schema 5)
 
 ### Check-in recovery and retry receipts
@@ -53,7 +59,7 @@ are still required before installation.
 ### Global variables (persisted)
 
 - ci_stream_key, ci_stream_id, ci_stream_count, ci_last_checkin_at_ms — stream/session state
-- ci_overlay_json — derived OBS leaderboard snapshot
+- ci_overlay_json — derived OBS leaderboard snapshot. A check-in folds the new result into the saved top-5 lists instead of reloading every viewer; a full rebuild runs at stream start, after `!checkinadmin` edits and every 25th check-in of a stream, so imports or reconciliation fixes appear on the board within one stream
 - ci_schema_version — data model revision, currently 5
 - ci_wheel_legacy_migrated — migration completion flag
 - ci_wheel_entries_json — legacy archive (read only after migration)
@@ -61,7 +67,7 @@ are still required before installation.
 - ci_wheel_audit_json — wheel moderator edits (approve/reject/rename/remove/restore)
 - ci_wheel_spin_result_YYYY_MM — authoritative saved result for each drawn month (persisted, immutable until broadcaster reset)
 - ci_wheel_spin_overlay_json — transient OBS wheel presentation data; expires after ~18 seconds
-- ci_wheel_spin_audit_json — draw/reset history
+- ci_wheel_spin_audit_json_YYYY — draw/reset history, one array per Eastern calendar year (the older single `ci_wheel_spin_audit_json` key is read-only history and is never modified)
 - `revealAtMs` and `announced` on the saved spin result control the winner announcement. Replay and hide only change OBS presentation.
 - ci_events_month_YYYY_MM — check-in/admin/game event audit history (new events only)
 - ci_diagnostics_json, ci_reconciliation_json — last machine-readable health reports
@@ -120,7 +126,7 @@ Do not draw winners while an archive still reports pending games. Month-end expo
 
 Install **CI - Spin Wheel** from `17-wheel-spin.cs` with `!spinwheel` Starts With matching, restricted to Moderator/broadcaster. Install **CI - Wheel Reveal** from `18-wheel-reveal.cs` as a local timed action every approximately two seconds (in the Community Checkins Blocking queue, not a chat command). Add `overlay/game-wheel-overlay.html` to OBS as a second **Local File Browser Source**, **1920×1080**, above gameplay. Leave it enabled: transparent unless a spin is active. It does not modify the existing check-in overlay.
 
-`!spinwheel` loads the previous Eastern Time calendar month; `!spinwheel YYYY-MM` chooses another **past** month. It validates all entries, refuses to draw if any remain pending, uses cryptographic randomness to select a uniform random entry, **saves the result before animating**, and publishes the OBS state. Each approved submission has one equal chance. Once drawn, the month cannot be spun again accidentally. The wheel spins about **10 seconds**, reveals the saved winner for ~8 seconds, then hides. The separate timed reveal action posts the winning game in chat after the animation. No OBS animations or additional overlays appear at other times.
+`!spinwheel` loads the previous Eastern Time calendar month, or the current month on its last day; `!spinwheel YYYY-MM` chooses another past month (the current month only on its last day). Once a month has been drawn, `!addgame` is closed for it. It validates all entries, refuses to draw if any remain pending, uses cryptographic randomness to select a uniform random entry, **saves the result before animating**, and publishes the OBS state. Each approved submission has one equal chance. Once drawn, the month cannot be spun again accidentally. The wheel spins about **10 seconds**, reveals the saved winner for ~8 seconds, then hides. The separate timed reveal action posts the winning game in chat after the animation. No OBS animations or additional overlays appear at other times.
 
 `!spinwheel replay YYYY-MM` replays **the same winner** without charging credits or reannouncing in chat. `!spinwheel hide` hides immediately. Only the broadcaster can issue `!spinwheel reset YYYY-MM RESET-YYYY-MM` to clear the saved result and allow a new draw; the prior result and reset are retained in an audit trail. Take a backup before resetting.
 

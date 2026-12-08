@@ -71,6 +71,12 @@ public class CPHInline
         DateTimeOffset now = DateTimeOffset.UtcNow;
         DateTimeOffset eastern = EasternTime(now);
         string month = eastern.ToString("yyyy-MM");
+        // The wheel runs on the last day of the month; a game added after the draw would silently miss it.
+        if (!String.IsNullOrWhiteSpace(CPH.GetGlobalVar<string>("ci_wheel_spin_result_" + eastern.ToString("yyyy_MM"), true)))
+        {
+            CPH.SendMessage($"@{name}, this month's wheel has already been spun, so game picks are closed until next month.");
+            return true;
+        }
         string ledgerKey = "ci_wheel_month_" + eastern.ToString("yyyy_MM");
         string msgId;
         CPH.TryGetArg("msgId", out msgId);

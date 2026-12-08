@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Synchronize generated milestone arrays and verify command definitions.
+"""Synchronize generated C# (milestone arrays, shared leaderboard block) and verify commands.
 
 config/checkins.json is the source of truth for milestone values.
-  python tools/sync-config.py          # rewrite C# milestone arrays
+src/shared/leaderboard.cs.txt is the source of truth for the leaderboard code that
+Streamer.bot forces us to paste into actions 01, 02 and 05 (actions cannot share code).
+  python tools/sync-config.py          # rewrite generated C#
   python tools/sync-config.py --check  # CI: detect divergence, do not write
 
 Commands must still be registered in the Streamer.bot UI manually.
@@ -16,6 +18,10 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CONFIG = ROOT / "config/checkins.json"
 ACTIONS = ["02-checkin.cs", "04-mycheckins.cs", "05-admin-checkins.cs"]
+SHARED_ACTIONS = ["01-stream-start.cs", "02-checkin.cs", "05-admin-checkins.cs"]
+SHARED_SOURCE = ROOT / "src/shared/leaderboard.cs.txt"
+SHARED_RE = re.compile(
+    r"^[ \t]*// BEGIN SHARED: leaderboard\b.*?^[ \t]*// END SHARED: leaderboard[^\n]*\n", re.S | re.M)
 INT_RE = re.compile(r"(private\s+static\s+readonly\s+int\[\]\s+Thresholds\s*=\s*\{).*?(\};)", re.S)
 STR_RE = re.compile(r"(private\s+static\s+readonly\s+string\[\]\s+Badges\s*=\s*\{).*?(\};)", re.S)
 
@@ -29,6 +35,16 @@ def render(text, milestones):
     text, n = STR_RE.subn(lambda m: m.group(1) + "\n        " + names + "\n    " + m.group(2), text)
     if n != 1:
         raise ValueError("Expected exactly one Badges array")
+    return text
+
+
+def render_shared(text):
+    block = SHARED_SOURCE.read_text(encoding="utf-8")
+    if not block.endswith("\n"):
+        block += "\n"
+    text, n = SHARED_RE.subn(lambda m: block, text)
+    if n != 1:
+        raise ValueError("Expected exactly one shared leaderboard block")
     return text
 
 
@@ -61,16 +77,20 @@ def run(check=False):
         if cmd["access"] not in ("everyone", "moderator") or cmd["match"] not in ("exact", "starts-with"):
             raise ValueError("Invalid command permissions or match")
     changed = []
-    for name in ACTIONS:
+    for name in sorted(set(ACTIONS) | set(SHARED_ACTIONS)):
         path = ROOT / "src/actions" / name
         original = path.read_text(encoding="utf-8")
-        desired = render(original, milestones)
+        desired = original
+        if name in ACTIONS:
+            desired = render(desired, milestones)
+        if name in SHARED_ACTIONS:
+            desired = render_shared(desired)
         if desired != original:
             changed.append(name)
             if not check:
                 path.write_text(desired, encoding="utf-8")
     if check and changed:
-        raise ValueError("Generated C# arrays out of sync: " + ", ".join(changed))
+        raise ValueError("Generated C# (milestones/shared leaderboard) out of sync: " + ", ".join(changed))
     return changed
 
 

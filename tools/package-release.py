@@ -9,7 +9,7 @@ import sys
 import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-ALLOWED = ["src/actions", "overlay", "docs", "config", "tools"]
+ALLOWED = ["src/actions", "src/shared", "overlay", "docs", "config", "tools"]
 EXTRA = ["README.md", "CONTRIBUTING.md"]
 
 
